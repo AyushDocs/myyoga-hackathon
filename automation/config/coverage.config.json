@@ -1,0 +1,23 @@
+{
+  "extension": [".ts", ".js"],
+  "include": [
+    "src/**",
+    "backend/**"
+  ],
+  "exclude": [
+    "**/*.d.ts",
+    "**/*.test.ts",
+    "**/*.spec.ts",
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/build/**",
+    "**/coverage/**"
+  ],
+  "reporter": ["text", "text-summary", "html", "lcov", "json"],
+  "reportDir": "../reports/coverage",
+  "all": true,
+  "branches": 70,
+  "functions": 70,
+  "lines": 70,
+  "statements": 70
+}

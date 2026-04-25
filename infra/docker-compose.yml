@@ -1,0 +1,31 @@
+services:
+  backend:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    ports:
+      - "8080:8080"
+    volumes:
+      - ../backend/data:/root/data
+    environment:
+      - DB_PATH=/root/data/myyoga.db
+      - JWT_SECRET=hackathon-secret
+    networks:
+      - myyoga-network
+
+  frontend:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+    environment:
+      - NEXT_PUBLIC_API_URL=http://localhost:8080/api/v1
+    depends_on:
+      - backend
+    networks:
+      - myyoga-network
+
+networks:
+  myyoga-network:
+    driver: bridge

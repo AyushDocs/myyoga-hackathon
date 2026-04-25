@@ -1,0 +1,226 @@
+name: Test Suite
+
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - 'automation/**'
+      - 'src/**'
+      - 'backend/**'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'automation/**'
+      - 'src/**'
+      - 'backend/**'
+  workflow_dispatch:
+
+jobs:
+  api-contract-tests:
+    name: API Contract Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: automation/package-lock.json
+
+      - name: Install dependencies
+        working-directory: automation
+        run: npm ci
+
+      - name: Install Playwright browsers
+        working-directory: automation
+        run: npx playwright install --with-deps
+
+      - name: Run API contract tests
+        working-directory: automation
+        run: npm run test:contract
+        env:
+          BASE_URL: ${{ vars.API_BASE_URL || 'http://localhost:8080/api/v1' }}
+
+      - name: Upload contract test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: contract-test-results
+          path: automation/reports/
+
+  api-integration-tests:
+    name: API Integration Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: automation/package-lock.json
+
+      - name: Install dependencies
+        working-directory: automation
+        run: npm ci
+
+      - name: Install Playwright browsers
+        working-directory: automation
+        run: npx playwright install --with-deps
+
+      - name: Run API integration tests
+        working-directory: automation
+        run: npm run test:api
+        env:
+          BASE_URL: ${{ vars.API_BASE_URL || 'http://localhost:8080/api/v1' }}
+
+      - name: Upload API test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-test-results
+          path: automation/reports/
+
+  e2e-tests:
+    name: E2E Tests (${{ matrix.browser }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: automation/package-lock.json
+
+      - name: Install dependencies
+        working-directory: automation
+        run: npm ci
+
+      - name: Install Playwright browsers
+        working-directory: automation
+        run: npx playwright install ${{ matrix.browser }}
+
+      - name: Run E2E tests
+        working-directory: automation
+        run: npm run test:e2e -- --project=${{ matrix.browser }}
+        env:
+          BASE_URL: ${{ vars.FRONTEND_URL || 'http://localhost:8080' }}
+
+      - name: Upload E2E test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-test-results-${{ matrix.browser }}
+          path: automation/reports/
+
+  code-coverage:
+    name: Code Coverage
+    runs-on: ubuntu-latest
+    needs: [api-contract-tests, api-integration-tests, e2e-tests]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: automation/package-lock.json
+
+      - name: Install dependencies
+        working-directory: automation
+        run: npm ci
+
+      - name: Install Playwright browsers
+        working-directory: automation
+        run: npx playwright install --with-deps
+
+      - name: Run tests with coverage
+        working-directory: automation
+        run: |
+          npm run test:all -- --coverage
+        env:
+          BASE_URL: ${{ vars.API_BASE_URL || 'http://localhost:8080/api/v1' }}
+          FRONTEND_URL: ${{ vars.FRONTEND_URL || 'http://localhost:8080' }}
+
+      - name: Check coverage thresholds
+        working-directory: automation
+        run: |
+          node scripts/generate-coverage-report.js || true
+        continue-on-error: true
+
+      - name: Generate coverage badge
+        run: |
+          COVERAGE_FILE="automation/reports/coverage/coverage.json"
+          if [ -f "$COVERAGE_FILE" ]; then
+            LINES=$(node -e "console.log(require('./$COVERAGE_FILE').lines?.pct || 0)")
+            echo "lines-coverage=$LINES%" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Upload coverage reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-reports
+          path: automation/reports/coverage/
+
+  generate-report:
+    name: Generate Test Report
+    runs-on: ubuntu-latest
+    needs: [api-contract-tests, api-integration-tests, e2e-tests, code-coverage]
+    if: always()
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*test-results*'
+          path: automation/reports/combined/
+          merge: true
+
+      - name: Download coverage reports
+        uses: actions/download-artifact@v4
+        with:
+          name: coverage-reports
+          path: automation/reports/coverage/
+
+      - name: Generate summary
+        run: |
+          echo "## Test Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Test Suite | Status |" >> $GITHUB_STEP_SUMMARY
+          echo "|------------|--------|" >> $GITHUB_STEP_SUMMARY
+          echo "| API Contract | ${{ needs.api-contract-tests.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| API Integration | ${{ needs.api-integration-tests.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| E2E | ${{ needs.e2e-tests.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Coverage | ${{ needs.code-coverage.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Coverage Thresholds" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Required: 70% across all metrics" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+
+      - name: Fail if coverage below threshold
+        run: |
+          COVERAGE_FILE="automation/reports/coverage/coverage.json"
+          if [ -f "$COVERAGE_FILE" ]; then
+            LINES=$(node -p "require('./$COVERAGE_FILE').lines?.pct || 0")
+            FUNCTIONS=$(node -p "require('./$COVERAGE_FILE').functions?.pct || 0")
+            BRANCHES=$(node -p "require('./$COVERAGE_FILE').branches?.pct || 0")
+            STATEMENTS=$(node -p "require('./$COVERAGE_FILE').statements?.pct || 0")
+
+            if [ "$LINES" -lt 70 ] || [ "$FUNCTIONS" -lt 70 ] || [ "$BRANCHES" -lt 70 ] || [ "$STATEMENTS" -lt 70 ]; then
+              echo "Coverage below 70% threshold!"
+              echo "Lines: $LINES%"
+              echo "Functions: $FUNCTIONS%"
+              echo "Branches: $BRANCHES%"
+              echo "Statements: $STATEMENTS%"
+              exit 1
+            fi
+          fi
